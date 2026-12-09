@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -166,6 +167,60 @@ func TestIterateContinuesPastFailedFile(t *testing.T) {
 	}
 	if _, err := os.Stat(bad); err != nil {
 		t.Errorf("bad file should have been left in place, got error: %v", err)
+	}
+}
+
+func TestIterateSkipsFileWithoutTags(t *testing.T) {
+	inputDir := t.TempDir()
+	outputDir := t.TempDir()
+
+	// A supported extension with no recognizable tag at all.
+	untagged := filepath.Join(inputDir, "untagged.mp3")
+	if err := os.WriteFile(untagged, bytes.Repeat([]byte("x"), 256), 0644); err != nil {
+		t.Fatalf("write untagged: %v", err)
+	}
+	// A good file that should still be moved.
+	good := filepath.Join(inputDir, "good.mp3")
+	if err := os.WriteFile(good, makeMP3Bytes(), 0644); err != nil {
+		t.Fatalf("write good: %v", err)
+	}
+
+	if err := iterate(inputDir, outputDir); err != nil {
+		t.Fatalf("iterate should not fail on a file without tags: %v", err)
+	}
+
+	if _, err := os.Stat(untagged); err != nil {
+		t.Errorf("untagged file should have been left in place: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(outputDir, "Test Artist", "Test Album", "Test Title.mp3")); err != nil {
+		t.Errorf("good file should have been moved: %v", err)
+	}
+}
+
+func TestIterateRemovesEmptyItemFolder(t *testing.T) {
+	inputDir := t.TempDir()
+	outputDir := t.TempDir()
+
+	item := filepath.Join(inputDir, "album-item")
+	if err := os.MkdirAll(item, 0777); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(item, "track.mp3"), makeMP3Bytes(), 0644); err != nil {
+		t.Fatalf("write track: %v", err)
+	}
+
+	if err := iterate(inputDir, outputDir); err != nil {
+		t.Fatalf("iterate: %v", err)
+	}
+
+	if _, err := os.Stat(item); !os.IsNotExist(err) {
+		t.Errorf("empty item folder should have been removed, stat err=%v", err)
+	}
+	if _, err := os.Stat(inputDir); err != nil {
+		t.Errorf("input root should be kept: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(outputDir, "Test Artist", "Test Album", "Test Title.mp3")); err != nil {
+		t.Errorf("track should have been moved: %v", err)
 	}
 }
 

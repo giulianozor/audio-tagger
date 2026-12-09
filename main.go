@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -57,8 +58,14 @@ func iterate(input, output string) error {
 		case ".mp3", ".mp4", ".m4b":
 			if err := processFile(path, outDir); err != nil {
 				log.Printf("skipping %s: %v", path, err)
-				failed = append(failed, path)
+				// A file without tags is not a failure: leave it in place and
+				// continue with the next item.
+				if !errors.Is(err, tag.ErrNoTagsFound) {
+					failed = append(failed, path)
+				}
+				return nil
 			}
+			removeEmptyParents(filepath.Dir(path), root, outDir)
 		}
 		return nil
 	})
@@ -69,6 +76,32 @@ func iterate(input, output string) error {
 		return fmt.Errorf("%d file(s) could not be processed", len(failed))
 	}
 	return nil
+}
+
+// removeEmptyParents removes dir and any empty parent directories up to (but
+// not including) root. It stops at the first non-empty directory. Directories
+// inside outputDir are never removed.
+func removeEmptyParents(dir, root, outputDir string) {
+	for {
+		if dir == root || dir == "." || dir == string(filepath.Separator) {
+			return
+		}
+		if within(dir, outputDir) {
+			return
+		}
+		if !within(dir, root) {
+			return
+		}
+		if err := os.Remove(dir); err != nil {
+			return
+		}
+		dir = filepath.Dir(dir)
+	}
+}
+
+// within reports whether path is base itself or nested under base.
+func within(path, base string) bool {
+	return path == base || strings.HasPrefix(path, base+string(filepath.Separator))
 }
 
 func sanitize(s string) string {
