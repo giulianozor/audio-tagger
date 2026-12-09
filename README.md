@@ -33,6 +33,13 @@ into:
 Colons (`:`) are stripped from Artist, Album and Title so the resulting paths
 are valid on Windows filesystems.
 
+If the album tag is missing, the name of the containing folder is used. If the
+title tag is missing, the file name (without extension) is used. Bracketed
+sections such as `[Official Video]` or `[FLAC]` are removed from these fallback
+names. These fallbacks also apply to files that have no tags at all. If the
+artist tag is missing, the value of `-artist` is used; when that flag is not set
+the file is left in place.
+
 ### Example
 
 ```sh
@@ -51,7 +58,8 @@ make clean          # remove the built binary
 
 ## Options
 
-| Flag    | Description                      |
-|---------|----------------------------------|
-| `-in`   | Input directory (required)       |
-| `-out`  | Output directory (required)      |
+| Flag      | Description                                                    |
+|-----------|----------------------------------------------------------------|
+| `-in`     | Input directory (required)                                     |
+| `-out`    | Output directory (required)                                    |
+| `-artist` | Artist to use when the artist tag is missing                   |

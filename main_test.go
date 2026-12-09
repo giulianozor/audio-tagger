@@ -2,9 +2,13 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/dhowden/tag"
 )
 
 func TestSanitize(t *testing.T) {
@@ -29,6 +33,27 @@ func TestSanitize(t *testing.T) {
 	}
 }
 
+func TestMissingTags(t *testing.T) {
+	tests := []struct {
+		name string
+		m    tag.Metadata
+		want []string
+	}{
+		{"nil metadata", nil, []string{"artist", "album", "title"}},
+	}
+	for _, tt := range tests {
+		got := missingTags(tt.m)
+		if len(got) != len(tt.want) {
+			t.Fatalf("%s: missingTags = %v, want %v", tt.name, got, tt.want)
+		}
+		for i := range tt.want {
+			if got[i] != tt.want[i] {
+				t.Errorf("%s: missingTags = %v, want %v", tt.name, got, tt.want)
+			}
+		}
+	}
+}
+
 func TestProcessFileCreatesTaggedDirectories(t *testing.T) {
 	inputDir := t.TempDir()
 	outputDir := t.TempDir()
@@ -38,7 +63,7 @@ func TestProcessFileCreatesTaggedDirectories(t *testing.T) {
 		t.Fatalf("writing source file: %v", err)
 	}
 
-	if err := processFile(src, outputDir); err != nil {
+	if err := processFile(src, outputDir, ""); err != nil {
 		t.Fatalf("processFile: %v", err)
 	}
 
@@ -63,7 +88,7 @@ func TestProcessFileAlreadyAtDestination(t *testing.T) {
 		t.Fatalf("writing source file: %v", err)
 	}
 
-	if err := processFile(src, outputDir); err != nil {
+	if err := processFile(src, outputDir, ""); err != nil {
 		t.Fatalf("processFile: %v", err)
 	}
 
@@ -92,7 +117,7 @@ func TestProcessFileAlreadyAtDestinationRelativeOutput(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 
-	if err := processFile(src, "library"); err != nil {
+	if err := processFile(src, "library", ""); err != nil {
 		t.Fatalf("processFile: %v", err)
 	}
 
@@ -105,7 +130,7 @@ func TestProcessFileAlreadyAtDestinationRelativeOutput(t *testing.T) {
 }
 
 func TestProcessFileMissingInput(t *testing.T) {
-	if err := processFile("/does/not/exist.mp3", t.TempDir()); err == nil {
+	if err := processFile("/does/not/exist.mp3", t.TempDir(), ""); err == nil {
 		t.Error("expected error for missing input file, got nil")
 	}
 }
@@ -115,8 +140,123 @@ func TestProcessFileMissingMetadata(t *testing.T) {
 	if err := os.WriteFile(src, makeEmptyTag(), 0644); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	if err := processFile(src, t.TempDir()); err == nil {
+	if err := processFile(src, t.TempDir(), ""); err == nil {
 		t.Error("expected error for missing metadata, got nil")
+	}
+}
+
+func TestCleanName(t *testing.T) {
+	cases := map[string]string{
+		"Album":                       "Album",
+		"Album [Deluxe]":              "Album",
+		"Track [Official Video] [HD]": "Track",
+		"  spaced  [x]  name ":        "spaced name",
+		"[Only Brackets]":             "",
+		"Name[no space]WithBrackets":  "Name WithBrackets",
+	}
+	for in, want := range cases {
+		if got := cleanName(in); got != want {
+			t.Errorf("cleanName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestProcessFileDerivesMissingTagsFromNames(t *testing.T) {
+	inputDir := t.TempDir()
+	outputDir := t.TempDir()
+
+	albumDir := filepath.Join(inputDir, "Folder Album [Deluxe]")
+	if err := os.MkdirAll(albumDir, 0777); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	src := filepath.Join(albumDir, "File Title [Official Video].mp3")
+	if err := os.WriteFile(src, makeTag("Test Artist", "", ""), 0644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	if err := processFile(src, outputDir, ""); err != nil {
+		t.Fatalf("processFile: %v", err)
+	}
+
+	expected := filepath.Join(outputDir, "Test Artist", "Folder Album", "File Title.mp3")
+	if _, err := os.Stat(expected); err != nil {
+		t.Errorf("expected moved file at %q, got error: %v", expected, err)
+	}
+}
+
+func TestProcessFileUsesArtistFallback(t *testing.T) {
+	inputDir := t.TempDir()
+	outputDir := t.TempDir()
+
+	src := filepath.Join(inputDir, "ignored.mp3")
+	if err := os.WriteFile(src, makeTag("", "Tag Album", "Tag Title"), 0644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	if err := processFile(src, outputDir, "Fallback Artist"); err != nil {
+		t.Fatalf("processFile: %v", err)
+	}
+
+	expected := filepath.Join(outputDir, "Fallback Artist", "Tag Album", "Tag Title.mp3")
+	if _, err := os.Stat(expected); err != nil {
+		t.Errorf("expected moved file at %q, got error: %v", expected, err)
+	}
+}
+
+func TestProcessFileMissingArtistWithoutFallback(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "track.mp3")
+	if err := os.WriteFile(src, makeTag("", "Tag Album", "Tag Title"), 0644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	err := processFile(src, t.TempDir(), "")
+	var missing *missingTagsError
+	if !errors.As(err, &missing) {
+		t.Fatalf("expected missingTagsError, got %v", err)
+	}
+	if len(missing.tags) != 1 || missing.tags[0] != "artist" {
+		t.Errorf("missing tags = %v, want [artist]", missing.tags)
+	}
+	if missing.artist != "" {
+		t.Errorf("derived artist = %q, want empty", missing.artist)
+	}
+	if missing.album != "Tag Album" {
+		t.Errorf("derived album = %q, want %q", missing.album, "Tag Album")
+	}
+	if missing.title != "Tag Title" {
+		t.Errorf("derived title = %q, want %q", missing.title, "Tag Title")
+	}
+}
+
+func TestDeriveTags(t *testing.T) {
+	src := filepath.Join("music", "Folder Album [Deluxe]", "File Title [Official Video].mp3")
+	tests := []struct {
+		name                             string
+		fallback, artist, album, title   string
+		wantArtist, wantAlbum, wantTitle string
+	}{
+		{"all from folder/file/flag", "Flag Artist", "", "", "", "Flag Artist", "Folder Album", "File Title"},
+		{"existing tags kept", "", "A", "B", "C", "A", "B", "C"},
+		{"sanitized", "Flag: Artist", "", "", "", "Flag Artist", "Folder Album", "File Title"},
+	}
+	for _, tt := range tests {
+		artist, album, title := deriveTags(src, tt.fallback, tt.artist, tt.album, tt.title)
+		if artist != tt.wantArtist || album != tt.wantAlbum || title != tt.wantTitle {
+			t.Errorf("%s: deriveTags = (%q, %q, %q), want (%q, %q, %q)", tt.name, artist, album, title, tt.wantArtist, tt.wantAlbum, tt.wantTitle)
+		}
+	}
+}
+
+func TestMissingTagsErrorReportsDerivedValues(t *testing.T) {
+	src := filepath.Join("music", "track.mp3")
+	err := &missingTagsError{file: src, tags: []string{"artist"}, artist: "", album: "Tag Album", title: "Tag Title"}
+	want := `artist="", album="Tag Album", title="Tag Title"`
+	if got := err.derived(); got != want {
+		t.Errorf("derived() = %q, want %q", got, want)
+	}
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("Error() = %q, should contain %q", err.Error(), want)
 	}
 }
 
@@ -158,7 +298,7 @@ func TestIterateContinuesPastFailedFile(t *testing.T) {
 	}
 
 	// iterate should process the good file and report the failed one at the end.
-	if err := iterate(inputDir, outputDir); err == nil {
+	if err := iterate(inputDir, outputDir, ""); err == nil {
 		t.Error("expected error reporting failed file, got nil")
 	}
 
@@ -185,7 +325,7 @@ func TestIterateSkipsFileWithoutTags(t *testing.T) {
 		t.Fatalf("write good: %v", err)
 	}
 
-	if err := iterate(inputDir, outputDir); err != nil {
+	if err := iterate(inputDir, outputDir, ""); err != nil {
 		t.Fatalf("iterate should not fail on a file without tags: %v", err)
 	}
 
@@ -194,6 +334,35 @@ func TestIterateSkipsFileWithoutTags(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(outputDir, "Test Artist", "Test Album", "Test Title.mp3")); err != nil {
 		t.Errorf("good file should have been moved: %v", err)
+	}
+}
+
+func TestIterateDerivesTagsForFilesWithoutTags(t *testing.T) {
+	inputDir := t.TempDir()
+	outputDir := t.TempDir()
+
+	albumDir := filepath.Join(inputDir, "Folder Album [Deluxe]")
+	if err := os.MkdirAll(albumDir, 0777); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	// A supported extension with no recognizable tag at all.
+	untagged := filepath.Join(albumDir, "File Title [Official Video].mp3")
+	if err := os.WriteFile(untagged, bytes.Repeat([]byte("x"), 256), 0644); err != nil {
+		t.Fatalf("write untagged: %v", err)
+	}
+
+	// With an artist fallback, every missing tag can be derived, so the file
+	// should be moved instead of being left in place.
+	if err := iterate(inputDir, outputDir, "Fallback Artist"); err != nil {
+		t.Fatalf("iterate: %v", err)
+	}
+
+	want := filepath.Join(outputDir, "Fallback Artist", "Folder Album", "File Title.mp3")
+	if _, err := os.Stat(want); err != nil {
+		t.Errorf("expected moved file at %q: %v", want, err)
+	}
+	if _, err := os.Stat(untagged); !os.IsNotExist(err) {
+		t.Errorf("untagged file should have been moved: %v", err)
 	}
 }
 
@@ -209,7 +378,7 @@ func TestIterateRemovesEmptyItemFolder(t *testing.T) {
 		t.Fatalf("write track: %v", err)
 	}
 
-	if err := iterate(inputDir, outputDir); err != nil {
+	if err := iterate(inputDir, outputDir, ""); err != nil {
 		t.Fatalf("iterate: %v", err)
 	}
 
@@ -271,7 +440,7 @@ func TestIterateSkipsDirectoriesAndUnsupportedExtensions(t *testing.T) {
 		t.Fatalf("writing mp3: %v", err)
 	}
 
-	if err := iterate(inputDir, outputDir); err != nil {
+	if err := iterate(inputDir, outputDir, ""); err != nil {
 		t.Fatalf("iterate: %v", err)
 	}
 
@@ -284,7 +453,7 @@ func TestIterateSkipsDirectoriesAndUnsupportedExtensions(t *testing.T) {
 }
 
 func TestIterateMissingRoot(t *testing.T) {
-	if err := iterate("/does/not/exist", t.TempDir()); err == nil {
+	if err := iterate("/does/not/exist", t.TempDir(), ""); err == nil {
 		t.Error("expected error for missing root, got nil")
 	}
 }
@@ -309,7 +478,7 @@ func TestIterateSkipsOutputDirNestedInInput(t *testing.T) {
 		t.Fatalf("write raw: %v", err)
 	}
 
-	if err := iterate(inputDir, outputDir); err != nil {
+	if err := iterate(inputDir, outputDir, ""); err != nil {
 		t.Fatalf("iterate: %v", err)
 	}
 

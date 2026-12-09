@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/dhowden/tag"
@@ -16,6 +17,7 @@ import (
 func main() {
 	i := flag.String("in", "", "Input directory")
 	o := flag.String("out", "", "Output directory")
+	a := flag.String("artist", "", "Artist to use when the artist tag is missing")
 	flag.Parse()
 
 	if *i == "" {
@@ -25,12 +27,12 @@ func main() {
 		log.Fatal("Output directory not set")
 	}
 
-	if err := iterate(*i, *o); err != nil {
+	if err := iterate(*i, *o, *a); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func iterate(input, output string) error {
+func iterate(input, output, artist string) error {
 	root, err := filepath.Abs(input)
 	if err != nil {
 		return err
@@ -56,11 +58,18 @@ func iterate(input, output string) error {
 		}
 		switch filepath.Ext(path) {
 		case ".mp3", ".mp4", ".m4b":
-			if err := processFile(path, outDir); err != nil {
-				log.Printf("skipping %s: %v", path, err)
-				// A file without tags is not a failure: leave it in place and
-				// continue with the next item.
-				if !errors.Is(err, tag.ErrNoTagsFound) {
+			if err := processFile(path, outDir, artist); err != nil {
+				var missing *missingTagsError
+				switch {
+				case errors.As(err, &missing):
+					log.Printf("notice: cannot process %s: missing tags: %s; derived: %s; leaving it in place", path, strings.Join(missing.tags, ", "), missing.derived())
+					// A file without any tags is not a failure: leave it in place
+					// and continue with the next item.
+					if !missing.noTags {
+						failed = append(failed, path)
+					}
+				default:
+					log.Printf("skipping %s: %v", path, err)
 					failed = append(failed, path)
 				}
 				return nil
@@ -104,6 +113,64 @@ func within(path, base string) bool {
 	return path == base || strings.HasPrefix(path, base+string(filepath.Separator))
 }
 
+// missingTagsError reports a file whose metadata is missing one or more of the
+// tags required to organize it, along with the values derived from the folder,
+// file name and -artist flag for those tags.
+type missingTagsError struct {
+	file                 string
+	tags                 []string
+	artist, album, title string
+	noTags               bool
+}
+
+func (e *missingTagsError) Error() string {
+	return fmt.Sprintf("%s: missing tags: %s; derived: %s", e.file, strings.Join(e.tags, ", "), e.derived())
+}
+
+// derived returns the derived artist, album and title values for the file.
+func (e *missingTagsError) derived() string {
+	return formatDerived(e.artist, e.album, e.title)
+}
+
+func formatDerived(artist, album, title string) string {
+	return fmt.Sprintf("artist=%q, album=%q, title=%q", artist, album, title)
+}
+
+// missingTags returns the names of the required tags that are absent from m.
+// A nil m means no metadata was found at all, so every tag is missing.
+func missingTags(m tag.Metadata) []string {
+	if m == nil {
+		return []string{"artist", "album", "title"}
+	}
+	return missingTagNames(m.Artist(), m.Album(), m.Title())
+}
+
+// missingTagNames returns the names of the required tags that are empty.
+func missingTagNames(artist, album, title string) []string {
+	var missing []string
+	if artist == "" {
+		missing = append(missing, "artist")
+	}
+	if album == "" {
+		missing = append(missing, "album")
+	}
+	if title == "" {
+		missing = append(missing, "title")
+	}
+	return missing
+}
+
+// bracketPattern matches bracketed sections such as "[Official Video]" that are
+// commonly appended to folder and file names but are not part of the real title.
+var bracketPattern = regexp.MustCompile(`\[[^\]]*\]`)
+
+// cleanName removes bracketed sections from a folder or file name and collapses
+// the remaining whitespace.
+func cleanName(name string) string {
+	name = bracketPattern.ReplaceAllString(name, " ")
+	return strings.Join(strings.Fields(name), " ")
+}
+
 func sanitize(s string) string {
 	s = strings.ReplaceAll(s, ":", "")
 	s = strings.ReplaceAll(s, "/", "")
@@ -112,7 +179,23 @@ func sanitize(s string) string {
 	return strings.TrimSpace(s)
 }
 
-func processFile(f, outputDir string) error {
+// deriveTags fills empty tag values from the given fallbacks: the artist from
+// the -artist flag, the album from the containing folder name, and the title
+// from the file name. The results are sanitized for use in paths.
+func deriveTags(f, artistFallback, artist, album, title string) (string, string, string) {
+	if artist == "" {
+		artist = artistFallback
+	}
+	if album == "" {
+		album = cleanName(filepath.Base(filepath.Dir(f)))
+	}
+	if title == "" {
+		title = cleanName(strings.TrimSuffix(filepath.Base(f), filepath.Ext(f)))
+	}
+	return sanitize(artist), sanitize(album), sanitize(title)
+}
+
+func processFile(f, outputDir, artistFallback string) error {
 	fmt.Println("Processing " + f)
 	file, err := os.Open(f)
 	if err != nil {
@@ -121,19 +204,22 @@ func processFile(f, outputDir string) error {
 
 	m, err := tag.ReadFrom(file)
 	file.Close()
-	if err != nil {
+	noTags := errors.Is(err, tag.ErrNoTagsFound)
+	if err != nil && !noTags {
 		return err
 	}
 
-	if m.Artist() == "" || m.Album() == "" || m.Title() == "" {
-		return fmt.Errorf("%s: missing artist, album or title metadata", f)
+	var artist, album, title string
+	if m != nil {
+		artist = m.Artist()
+		album = m.Album()
+		title = m.Title()
 	}
 
-	artist := sanitize(m.Artist())
-	album := sanitize(m.Album())
-	title := sanitize(m.Title())
-	if artist == "" || album == "" || title == "" {
-		return fmt.Errorf("%s: artist, album or title is empty after sanitizing", f)
+	artist, album, title = deriveTags(f, artistFallback, artist, album, title)
+
+	if missing := missingTagNames(artist, album, title); len(missing) > 0 {
+		return &missingTagsError{file: f, tags: missing, artist: artist, album: album, title: title, noTags: noTags}
 	}
 
 	destDir := filepath.Join(outputDir, artist, album)

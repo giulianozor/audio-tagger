@@ -22,5 +22,5 @@ clean:
 	rm -f $(BINARY)
 
 install: build
-	install -d $(DESTDIR)$(BINDIR)
-	install -m 0755 $(BINARY) $(DESTDIR)$(BINDIR)/$(BINARY)
+	sudo install -d $(DESTDIR)$(BINDIR)
+	sudo install -m 0755 $(BINARY) $(DESTDIR)$(BINDIR)/$(BINARY)

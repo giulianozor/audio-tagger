@@ -52,6 +52,32 @@ func makeID3v2Title(title string) []byte {
 	return payload
 }
 
+// makeTag returns a minimal ID3v2.3 tag with only the non-empty fields set.
+func makeTag(artist, album, title string) []byte {
+	buf := &bytes.Buffer{}
+	buf.WriteString("ID3")
+	buf.WriteByte(0x03) // version 2.3.0
+	buf.WriteByte(0x00) // revision
+	buf.WriteByte(0x00) // flags
+
+	frames := &bytes.Buffer{}
+	if title != "" {
+		writeTextFrame(frames, "TIT2", title)
+	}
+	if artist != "" {
+		writeTextFrame(frames, "TPE1", artist)
+	}
+	if album != "" {
+		writeTextFrame(frames, "TALB", album)
+	}
+
+	size := frames.Len()
+	buf.Write(synchsafe(size))
+	payload := append(buf.Bytes(), frames.Bytes()...)
+	payload = append(payload, make([]byte, 64)...)
+	return payload
+}
+
 func writeTextFrame(buf *bytes.Buffer, id, text string) {
 	buf.WriteString(id)
 	// encoding byte 0x00 = latin-1, then text bytes, then a NUL terminator
