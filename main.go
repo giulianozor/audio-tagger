@@ -240,16 +240,17 @@ func processFile(f, outputDir, artistFallback string) error {
 	return nil
 }
 
-// uniquePath returns a non-colliding path by appending " (n)" before the
-// extension when a file already exists at the given path.
+// uniquePath returns a non-colliding path by appending " - n" before the
+// extension when a file already exists at the given path. The first collision
+// becomes " - 2", then " - 3", and so on.
 func uniquePath(p string) string {
 	if _, err := os.Stat(p); os.IsNotExist(err) {
 		return p
 	}
 	ext := filepath.Ext(p)
 	base := strings.TrimSuffix(p, ext)
-	for i := 1; ; i++ {
-		candidate := fmt.Sprintf("%s (%d)%s", base, i, ext)
+	for i := 2; ; i++ {
+		candidate := fmt.Sprintf("%s - %d%s", base, i, ext)
 		if _, err := os.Stat(candidate); os.IsNotExist(err) {
 			return candidate
 		}

@@ -124,7 +124,7 @@ func TestProcessFileAlreadyAtDestinationRelativeOutput(t *testing.T) {
 	if _, err := os.Stat(src); err != nil {
 		t.Errorf("file should remain at destination, not duplicated: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join("library", "Test Artist", "Test Album", "Test Title (1).mp3")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join("library", "Test Artist", "Test Album", "Test Title - 2.mp3")); !os.IsNotExist(err) {
 		t.Error("file was needlessly duplicated despite being at destination")
 	}
 }
@@ -405,7 +405,7 @@ func TestUniquePath(t *testing.T) {
 	}
 
 	b := uniquePath(a)
-	wantB := filepath.Join(dir, "track (1).mp3")
+	wantB := filepath.Join(dir, "track - 2.mp3")
 	if b != wantB {
 		t.Errorf("uniquePath after collision = %q, want %q", b, wantB)
 	}
@@ -414,7 +414,7 @@ func TestUniquePath(t *testing.T) {
 	}
 
 	c := uniquePath(a)
-	wantC := filepath.Join(dir, "track (2).mp3")
+	wantC := filepath.Join(dir, "track - 3.mp3")
 	if c != wantC {
 		t.Errorf("uniquePath after second collision = %q, want %q", c, wantC)
 	}
