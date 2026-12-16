@@ -27,11 +27,12 @@ Files are moved from:
 into:
 
 ```
-<output>/<Artist>/<Album>/<Title>/<original filename>.mp3
+<output>/<Artist>/<Album>/<Title>/<Title>.mp3
 ```
 
-The file keeps its original name. If the title directory already exists, a new
-one is used instead: `<Title> - 2`, `<Title> - 3`, and so on.
+The file is renamed to the title (keeping its extension). If the title directory
+already exists, a new one is used instead: `<Title> - 2`, `<Title> - 3`, and so
+on. The renamed file sits directly inside that directory.
 
 Colons (`:`) are stripped from Artist, Album and Title so the resulting paths
 are valid on Windows filesystems.

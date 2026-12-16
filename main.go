@@ -233,12 +233,23 @@ func processFile(f, outputDir, artistFallback string, dryRun ...bool) error {
 	}
 
 	titleDir := filepath.Join(outputDir, artist, album, title)
-	filename := filepath.Base(f)
-	if a := filepath.Dir(f); a == titleDir || isNumberedDir(a, titleDir) {
-		return nil
+	destName := title + filepath.Ext(f)
+	if srcDir := filepath.Dir(f); srcDir == titleDir || isNumberedDir(srcDir, titleDir) {
+		// The file already lives in the title directory (or one of its numbered
+		// variants): only rename it in place so it carries the title name.
+		dest := filepath.Join(srcDir, destName)
+		if f == dest {
+			return nil
+		}
+		dest = uniquePath(dest)
+		if dry {
+			fmt.Printf("Would rename %s to %s\n", f, dest)
+			return nil
+		}
+		return moveFile(f, dest)
 	}
 	destDir := uniqueDir(titleDir)
-	dest := filepath.Join(destDir, filename)
+	dest := filepath.Join(destDir, destName)
 	if dry {
 		fmt.Printf("Would move %s to %s\n", f, dest)
 		return nil
@@ -246,10 +257,14 @@ func processFile(f, outputDir, artistFallback string, dryRun ...bool) error {
 	if err := os.MkdirAll(destDir, 0777); err != nil {
 		return err
 	}
+	return moveFile(f, dest)
+}
 
-	if err := os.Rename(f, dest); err != nil {
-		// os.Rename fails across filesystems (EXDEV); fall back to copy+delete.
-		return copyFile(f, dest)
+// moveFile renames src to dst, falling back to copy+delete when the rename
+// fails across filesystems (EXDEV).
+func moveFile(src, dst string) error {
+	if err := os.Rename(src, dst); err != nil {
+		return copyFile(src, dst)
 	}
 	return nil
 }
@@ -263,6 +278,23 @@ func uniqueDir(p string) string {
 	}
 	for i := 2; ; i++ {
 		candidate := fmt.Sprintf("%s - %d", p, i)
+		if _, err := os.Stat(candidate); os.IsNotExist(err) {
+			return candidate
+		}
+	}
+}
+
+// uniquePath returns a non-colliding file path by appending " - n" before the
+// extension when a file already exists at the given path. The first collision
+// becomes " - 2", then " - 3", and so on.
+func uniquePath(p string) string {
+	if _, err := os.Stat(p); os.IsNotExist(err) {
+		return p
+	}
+	ext := filepath.Ext(p)
+	base := strings.TrimSuffix(p, ext)
+	for i := 2; ; i++ {
+		candidate := fmt.Sprintf("%s - %d%s", base, i, ext)
 		if _, err := os.Stat(candidate); os.IsNotExist(err) {
 			return candidate
 		}
