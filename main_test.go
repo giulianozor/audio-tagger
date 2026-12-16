@@ -77,6 +77,56 @@ func TestProcessFileCreatesTaggedDirectories(t *testing.T) {
 	}
 }
 
+func TestProcessFileDryRunDoesNotMoveOrCreate(t *testing.T) {
+	inputDir := t.TempDir()
+	outputDir := t.TempDir()
+
+	src := filepath.Join(inputDir, "input.mp3")
+	if err := os.WriteFile(src, makeMP3Bytes(), 0644); err != nil {
+		t.Fatalf("writing source file: %v", err)
+	}
+
+	if err := processFile(src, outputDir, "", true); err != nil {
+		t.Fatalf("processFile dry run: %v", err)
+	}
+
+	if _, err := os.Stat(src); err != nil {
+		t.Errorf("source file should remain in dry run: %v", err)
+	}
+	dest := filepath.Join(outputDir, "Test Artist", "Test Album", "Test Title", "input.mp3")
+	if _, err := os.Stat(dest); !os.IsNotExist(err) {
+		t.Errorf("destination should not exist in dry run: %v", err)
+	}
+}
+
+func TestIterateDryRunKeepsEmptyParentFolder(t *testing.T) {
+	inputDir := t.TempDir()
+	outputDir := t.TempDir()
+
+	item := filepath.Join(inputDir, "album-item")
+	if err := os.MkdirAll(item, 0777); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	src := filepath.Join(item, "track.mp3")
+	if err := os.WriteFile(src, makeMP3Bytes(), 0644); err != nil {
+		t.Fatalf("write track: %v", err)
+	}
+
+	if err := iterate(inputDir, outputDir, "", true); err != nil {
+		t.Fatalf("iterate dry run: %v", err)
+	}
+
+	if _, err := os.Stat(item); err != nil {
+		t.Errorf("input folder should be kept in dry run: %v", err)
+	}
+	if _, err := os.Stat(src); err != nil {
+		t.Errorf("source file should be kept in dry run: %v", err)
+	}
+	if _, err := os.Stat(outputDir); err != nil {
+		t.Errorf("output dir should remain untouched: %v", err)
+	}
+}
+
 func TestProcessFileAlreadyAtDestination(t *testing.T) {
 	outputDir := t.TempDir()
 	dest := filepath.Join(outputDir, "Test Artist", "Test Album", "Test Title")

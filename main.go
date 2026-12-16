@@ -19,6 +19,7 @@ func main() {
 	i := flag.String("in", "", "Input directory")
 	o := flag.String("out", "", "Output directory")
 	a := flag.String("artist", "", "Artist to use when the artist tag is missing")
+	d := flag.Bool("dry-run", false, "Show what would be done without moving files")
 	flag.Parse()
 
 	if *i == "" {
@@ -28,12 +29,13 @@ func main() {
 		log.Fatal("Output directory not set")
 	}
 
-	if err := iterate(*i, *o, *a); err != nil {
+	if err := iterate(*i, *o, *a, *d); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func iterate(input, output, artist string) error {
+func iterate(input, output, artist string, dryRun ...bool) error {
+	dry := len(dryRun) > 0 && dryRun[0]
 	root, err := filepath.Abs(input)
 	if err != nil {
 		return err
@@ -59,7 +61,7 @@ func iterate(input, output, artist string) error {
 		}
 		switch filepath.Ext(path) {
 		case ".mp3", ".mp4", ".m4b":
-			if err := processFile(path, outDir, artist); err != nil {
+			if err := processFile(path, outDir, artist, dry); err != nil {
 				var missing *missingTagsError
 				switch {
 				case errors.As(err, &missing):
@@ -75,7 +77,9 @@ func iterate(input, output, artist string) error {
 				}
 				return nil
 			}
-			removeEmptyParents(filepath.Dir(path), root, outDir)
+			if !dry {
+				removeEmptyParents(filepath.Dir(path), root, outDir)
+			}
 		}
 		return nil
 	})
@@ -196,8 +200,13 @@ func deriveTags(f, artistFallback, artist, album, title string) (string, string,
 	return sanitize(artist), sanitize(album), sanitize(title)
 }
 
-func processFile(f, outputDir, artistFallback string) error {
-	fmt.Println("Processing " + f)
+func processFile(f, outputDir, artistFallback string, dryRun ...bool) error {
+	dry := len(dryRun) > 0 && dryRun[0]
+	if dry {
+		fmt.Println("Dry run: processing " + f)
+	} else {
+		fmt.Println("Processing " + f)
+	}
 	file, err := os.Open(f)
 	if err != nil {
 		return err
@@ -229,11 +238,15 @@ func processFile(f, outputDir, artistFallback string) error {
 		return nil
 	}
 	destDir := uniqueDir(titleDir)
+	dest := filepath.Join(destDir, filename)
+	if dry {
+		fmt.Printf("Would move %s to %s\n", f, dest)
+		return nil
+	}
 	if err := os.MkdirAll(destDir, 0777); err != nil {
 		return err
 	}
 
-	dest := filepath.Join(destDir, filename)
 	if err := os.Rename(f, dest); err != nil {
 		// os.Rename fails across filesystems (EXDEV); fall back to copy+delete.
 		return copyFile(f, dest)

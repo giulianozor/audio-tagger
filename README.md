@@ -66,3 +66,4 @@ make clean          # remove the built binary
 | `-in`     | Input directory (required)                                     |
 | `-out`    | Output directory (required)                                    |
 | `-artist` | Artist to use when the artist tag is missing                   |
+| `-dry-run`| Show what would be done without moving or creating anything    |
