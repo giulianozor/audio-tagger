@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/dhowden/tag"
@@ -222,17 +223,17 @@ func processFile(f, outputDir, artistFallback string) error {
 		return &missingTagsError{file: f, tags: missing, artist: artist, album: album, title: title, noTags: noTags}
 	}
 
-	destDir := filepath.Join(outputDir, artist, album)
+	titleDir := filepath.Join(outputDir, artist, album, title)
+	filename := filepath.Base(f)
+	if a := filepath.Dir(f); a == titleDir || isNumberedDir(a, titleDir) {
+		return nil
+	}
+	destDir := uniqueDir(titleDir)
 	if err := os.MkdirAll(destDir, 0777); err != nil {
 		return err
 	}
 
-	dest := filepath.Join(destDir, title+filepath.Ext(f))
-	if f == dest {
-		return nil
-	}
-	dest = uniquePath(dest)
-
+	dest := filepath.Join(destDir, filename)
 	if err := os.Rename(f, dest); err != nil {
 		// os.Rename fails across filesystems (EXDEV); fall back to copy+delete.
 		return copyFile(f, dest)
@@ -240,21 +241,34 @@ func processFile(f, outputDir, artistFallback string) error {
 	return nil
 }
 
-// uniquePath returns a non-colliding path by appending " - n" before the
-// extension when a file already exists at the given path. The first collision
-// becomes " - 2", then " - 3", and so on.
-func uniquePath(p string) string {
+// uniqueDir returns a non-colliding directory path by appending " - n" when
+// the directory already exists. The first collision becomes "dir - 2", then
+// "dir - 3", and so on.
+func uniqueDir(p string) string {
 	if _, err := os.Stat(p); os.IsNotExist(err) {
 		return p
 	}
-	ext := filepath.Ext(p)
-	base := strings.TrimSuffix(p, ext)
 	for i := 2; ; i++ {
-		candidate := fmt.Sprintf("%s - %d%s", base, i, ext)
+		candidate := fmt.Sprintf("%s - %d", p, i)
 		if _, err := os.Stat(candidate); os.IsNotExist(err) {
 			return candidate
 		}
 	}
+}
+
+// isNumberedDir reports whether dir is a numbered variant ("base - 2",
+// "base - 3", ...) of base.
+func isNumberedDir(dir, base string) bool {
+	if filepath.Dir(dir) != filepath.Dir(base) {
+		return false
+	}
+	name := filepath.Base(dir)
+	prefix := filepath.Base(base) + " - "
+	if !strings.HasPrefix(name, prefix) {
+		return false
+	}
+	n, err := strconv.Atoi(strings.TrimPrefix(name, prefix))
+	return err == nil && n >= 2
 }
 
 func copyFile(src, dst string) error {

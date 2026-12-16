@@ -71,7 +71,7 @@ func TestProcessFileCreatesTaggedDirectories(t *testing.T) {
 		t.Errorf("expected source file to be moved (renamed), still exists: %v", err)
 	}
 
-	expected := filepath.Join(outputDir, "Test Artist", "Test Album", "Test Title.mp3")
+	expected := filepath.Join(outputDir, "Test Artist", "Test Album", "Test Title", "input.mp3")
 	if _, err := os.Stat(expected); err != nil {
 		t.Errorf("expected moved file at %q, got error: %v", expected, err)
 	}
@@ -79,7 +79,7 @@ func TestProcessFileCreatesTaggedDirectories(t *testing.T) {
 
 func TestProcessFileAlreadyAtDestination(t *testing.T) {
 	outputDir := t.TempDir()
-	dest := filepath.Join(outputDir, "Test Artist", "Test Album")
+	dest := filepath.Join(outputDir, "Test Artist", "Test Album", "Test Title")
 	if err := os.MkdirAll(dest, 0777); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
@@ -109,10 +109,10 @@ func TestProcessFileAlreadyAtDestinationRelativeOutput(t *testing.T) {
 	}
 	defer os.Chdir(oldwd)
 
-	if err := os.MkdirAll(filepath.Join("library", "Test Artist", "Test Album"), 0777); err != nil {
+	if err := os.MkdirAll(filepath.Join("library", "Test Artist", "Test Album", "Test Title"), 0777); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	src := filepath.Join("library", "Test Artist", "Test Album", "Test Title.mp3")
+	src := filepath.Join("library", "Test Artist", "Test Album", "Test Title", "Test Title.mp3")
 	if err := os.WriteFile(src, makeMP3Bytes(), 0644); err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestProcessFileAlreadyAtDestinationRelativeOutput(t *testing.T) {
 	if _, err := os.Stat(src); err != nil {
 		t.Errorf("file should remain at destination, not duplicated: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join("library", "Test Artist", "Test Album", "Test Title - 2.mp3")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join("library", "Test Artist", "Test Album", "Test Title - 2")); !os.IsNotExist(err) {
 		t.Error("file was needlessly duplicated despite being at destination")
 	}
 }
@@ -178,7 +178,7 @@ func TestProcessFileDerivesMissingTagsFromNames(t *testing.T) {
 		t.Fatalf("processFile: %v", err)
 	}
 
-	expected := filepath.Join(outputDir, "Test Artist", "Folder Album", "File Title.mp3")
+	expected := filepath.Join(outputDir, "Test Artist", "Folder Album", "File Title", "File Title [Official Video].mp3")
 	if _, err := os.Stat(expected); err != nil {
 		t.Errorf("expected moved file at %q, got error: %v", expected, err)
 	}
@@ -197,7 +197,7 @@ func TestProcessFileUsesArtistFallback(t *testing.T) {
 		t.Fatalf("processFile: %v", err)
 	}
 
-	expected := filepath.Join(outputDir, "Fallback Artist", "Tag Album", "Tag Title.mp3")
+	expected := filepath.Join(outputDir, "Fallback Artist", "Tag Album", "Tag Title", "ignored.mp3")
 	if _, err := os.Stat(expected); err != nil {
 		t.Errorf("expected moved file at %q, got error: %v", expected, err)
 	}
@@ -302,7 +302,7 @@ func TestIterateContinuesPastFailedFile(t *testing.T) {
 		t.Error("expected error reporting failed file, got nil")
 	}
 
-	if _, err := os.Stat(filepath.Join(outputDir, "Test Artist", "Test Album", "Test Title.mp3")); err != nil {
+	if _, err := os.Stat(filepath.Join(outputDir, "Test Artist", "Test Album", "Test Title", "good.mp3")); err != nil {
 		t.Errorf("good file should have been moved despite the bad one: %v", err)
 	}
 	if _, err := os.Stat(bad); err != nil {
@@ -332,7 +332,7 @@ func TestIterateSkipsFileWithoutTags(t *testing.T) {
 	if _, err := os.Stat(untagged); err != nil {
 		t.Errorf("untagged file should have been left in place: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(outputDir, "Test Artist", "Test Album", "Test Title.mp3")); err != nil {
+	if _, err := os.Stat(filepath.Join(outputDir, "Test Artist", "Test Album", "Test Title", "good.mp3")); err != nil {
 		t.Errorf("good file should have been moved: %v", err)
 	}
 }
@@ -357,7 +357,7 @@ func TestIterateDerivesTagsForFilesWithoutTags(t *testing.T) {
 		t.Fatalf("iterate: %v", err)
 	}
 
-	want := filepath.Join(outputDir, "Fallback Artist", "Folder Album", "File Title.mp3")
+	want := filepath.Join(outputDir, "Fallback Artist", "Folder Album", "File Title", "File Title [Official Video].mp3")
 	if _, err := os.Stat(want); err != nil {
 		t.Errorf("expected moved file at %q: %v", want, err)
 	}
@@ -388,38 +388,73 @@ func TestIterateRemovesEmptyItemFolder(t *testing.T) {
 	if _, err := os.Stat(inputDir); err != nil {
 		t.Errorf("input root should be kept: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(outputDir, "Test Artist", "Test Album", "Test Title.mp3")); err != nil {
+	if _, err := os.Stat(filepath.Join(outputDir, "Test Artist", "Test Album", "Test Title", "track.mp3")); err != nil {
 		t.Errorf("track should have been moved: %v", err)
 	}
 }
 
-func TestUniquePath(t *testing.T) {
+func TestUniqueDir(t *testing.T) {
 	dir := t.TempDir()
 
-	a := filepath.Join(dir, "track.mp3")
-	if got := uniquePath(a); got != a {
-		t.Errorf("uniquePath on missing file = %q, want %q", got, a)
+	a := filepath.Join(dir, "a")
+	if got := uniqueDir(a); got != a {
+		t.Errorf("uniqueDir on missing dir = %q, want %q", got, a)
 	}
-	if err := os.WriteFile(a, []byte("x"), 0644); err != nil {
-		t.Fatalf("write a: %v", err)
+	if err := os.MkdirAll(a, 0777); err != nil {
+		t.Fatalf("mkdir a: %v", err)
 	}
 
-	b := uniquePath(a)
-	wantB := filepath.Join(dir, "track - 2.mp3")
+	b := uniqueDir(a)
+	wantB := filepath.Join(dir, "a - 2")
 	if b != wantB {
-		t.Errorf("uniquePath after collision = %q, want %q", b, wantB)
+		t.Errorf("uniqueDir after collision = %q, want %q", b, wantB)
 	}
-	if err := os.WriteFile(b, []byte("x"), 0644); err != nil {
-		t.Fatalf("write b: %v", err)
+	if err := os.MkdirAll(b, 0777); err != nil {
+		t.Fatalf("mkdir b: %v", err)
 	}
 
-	c := uniquePath(a)
-	wantC := filepath.Join(dir, "track - 3.mp3")
+	c := uniqueDir(a)
+	wantC := filepath.Join(dir, "a - 3")
 	if c != wantC {
-		t.Errorf("uniquePath after second collision = %q, want %q", c, wantC)
+		t.Errorf("uniqueDir after second collision = %q, want %q", c, wantC)
 	}
 }
 
+func TestProcessFileRenamesTitleDirOnCollision(t *testing.T) {
+	inputDir := t.TempDir()
+	outputDir := t.TempDir()
+
+	src1 := filepath.Join(inputDir, "one", "a.m4b")
+	if err := os.MkdirAll(filepath.Dir(src1), 0777); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(src1, makeTag("Test Artist", "Test Album", "a"), 0644); err != nil {
+		t.Fatalf("write src1: %v", err)
+	}
+	if err := processFile(src1, outputDir, ""); err != nil {
+		t.Fatalf("processFile src1: %v", err)
+	}
+
+	src2 := filepath.Join(inputDir, "two", "a.m4b")
+	if err := os.MkdirAll(filepath.Dir(src2), 0777); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(src2, makeTag("Test Artist", "Test Album", "a"), 0644); err != nil {
+		t.Fatalf("write src2: %v", err)
+	}
+	if err := processFile(src2, outputDir, ""); err != nil {
+		t.Fatalf("processFile src2: %v", err)
+	}
+
+	first := filepath.Join(outputDir, "Test Artist", "Test Album", "a", "a.m4b")
+	if _, err := os.Stat(first); err != nil {
+		t.Errorf("first file should be at %q: %v", first, err)
+	}
+	second := filepath.Join(outputDir, "Test Artist", "Test Album", "a - 2", "a.m4b")
+	if _, err := os.Stat(second); err != nil {
+		t.Errorf("second file should be at %q: %v", second, err)
+	}
+}
 func TestIterateSkipsDirectoriesAndUnsupportedExtensions(t *testing.T) {
 	inputDir := t.TempDir()
 	outputDir := t.TempDir()
@@ -447,7 +482,7 @@ func TestIterateSkipsDirectoriesAndUnsupportedExtensions(t *testing.T) {
 	if _, err := os.Stat(txt); err != nil {
 		t.Errorf("txt file should not have been moved: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(outputDir, "Test Artist", "Test Album", "Test Title.mp3")); err != nil {
+	if _, err := os.Stat(filepath.Join(outputDir, "Test Artist", "Test Album", "Test Title", "move.mp3")); err != nil {
 		t.Errorf("mp3 file should have been moved: %v", err)
 	}
 }
@@ -483,7 +518,7 @@ func TestIterateSkipsOutputDirNestedInInput(t *testing.T) {
 	}
 
 	// Raw file should now sit in the nested output layout.
-	want := filepath.Join(outputDir, "Test Artist", "Test Album", "New Title.mp3")
+	want := filepath.Join(outputDir, "Test Artist", "Test Album", "New Title", "raw.mp3")
 	if _, err := os.Stat(want); err != nil {
 		t.Errorf("expected moved file at %q: %v", want, err)
 	}
